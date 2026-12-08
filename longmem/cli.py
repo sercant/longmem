@@ -28,8 +28,11 @@ def cmd_init(args: argparse.Namespace) -> int:
         print("LongMem initialized globally:")
         print(f"  Clients:     {', '.join(manifest['clients'])}")
         print(f"  Runtime:     {manifest['runtime']}")
-        print("  Skills:      ~/.claude/skills/longmem, ~/.agents/skills/longmem, ~/.codex/skills/longmem")
-        print("  Pointers:    ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md")
+        print(
+            "  Skills:      ~/.claude/skills/longmem, ~/.agents/skills/longmem, "
+            "~/.codex/skills/longmem, ~/.gemini/config/skills/longmem"
+        )
+        print("  Pointers:    ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md")
         print("  Workspaces:  Automatically initializes <git_root>/.longmem on SessionStart")
         return 0
 
@@ -55,10 +58,15 @@ def cmd_status(args: argparse.Namespace) -> int:
         print("LongMem Global Status:")
         print(f"  Installed:       {'yes' if status['installed'] else 'no'}")
         print(f"  Runtime:         {'yes' if status['runtime_exists'] else 'no'} ({status['runtime_path']})")
-        print(f"  Skills:          agents={'yes' if status['skills']['agents'] else 'no'}, claude={'yes' if status['skills']['claude'] else 'no'}")
+        print(
+            f"  Skills:          agents={'yes' if status['skills']['agents'] else 'no'}, "
+            f"claude={'yes' if status['skills']['claude'] else 'no'}, "
+            f"agy={'yes' if status['skills']['agy'] else 'no'}"
+        )
         print("  Clients:")
         print(f"    claude-code:   {'active' if status['claude_code']['installed'] else 'not installed'} (CLAUDE.md={'yes' if status['claude_code']['has_claude_md'] else 'no'})")
         print(f"    codex:         {'active' if status['codex']['installed'] else 'not installed'} (AGENTS.md={'yes' if status['codex']['has_agents_md'] else 'no'})")
+        print(f"    agy:           {'active' if status['agy']['installed'] else 'not installed'} (GEMINI.md={'yes' if status['agy']['has_gemini_md'] else 'no'})")
         return 0 if status["installed"] else 1
 
     root = Path(args.dir).resolve()
@@ -78,6 +86,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     print("  Clients:")
     print(f"    claude-code:      {'active' if status['claude_code']['installed'] else 'not installed'}")
     print(f"    codex:            {'active' if status['codex']['installed'] else 'not installed'}")
+    print(f"    agy:              {'active' if status['agy']['installed'] else 'not installed'}")
     return 0 if (status["installed"] or status["global_active"]) else 1
 
 
@@ -112,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     init_parser = subparsers.add_parser("init", help="Initialize LongMem in project or globally")
     init_parser.add_argument("--global", dest="is_global", action="store_true", help="Install globally")
     init_parser.add_argument("--dir", default=".", help="Project directory (default: current)")
-    init_parser.add_argument("--client", help="Comma-separated client list (claude-code, codex)")
+    init_parser.add_argument("--client", help="Comma-separated client list (claude-code, codex, agy)")
     init_parser.set_defaults(func=cmd_init)
 
     # status

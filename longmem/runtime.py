@@ -42,6 +42,10 @@ def resolve_workspace_root(
             or event.get("project_dir")
             or event.get("projectDir")
         )
+        if not cwd_val:
+            workspace_paths = event.get("workspacePaths")
+            if isinstance(workspace_paths, (list, tuple)) and workspace_paths:
+                cwd_val = workspace_paths[0]
         if cwd_val:
             start = Path(str(cwd_val))
 
@@ -100,16 +104,25 @@ def init_longmem_dir(root: Path) -> Path:
 
 def event_type(event: Mapping[str, Any]) -> str:
     """Map client hook event names to canonical LongMem event types."""
-    name = str(event.get("hook_event_name") or event.get("type") or "event")
+    name = str(
+        event.get("hookEventName")
+        or event.get("hook_event_name")
+        or event.get("type")
+        or "event"
+    )
     lower = name.lower()
     if "session" in lower and ("start" in lower or "created" in lower):
         return "session_start"
     if "session" in lower and ("end" in lower or "shutdown" in lower or "idle" in lower):
         return "session_end"
-    if "prompt" in lower or (
-        "message" in lower
-        and isinstance(event.get("message"), dict)
-        and event["message"].get("role") == "user"
+    if (
+        "prompt" in lower
+        or lower == "preinvocation"
+        or (
+            "message" in lower
+            and isinstance(event.get("message"), dict)
+            and event["message"].get("role") == "user"
+        )
     ):
         return "user_prompt"
     if "tool" in lower and (
@@ -163,9 +176,16 @@ def record(
 
     # Filter out self-reads to prevent memory feedback loops
     if t in ("tool_call", "tool_result"):
+        tool_call = event.get("toolCall")
+        tool_call_input = (
+            (tool_call.get("args") or tool_call)
+            if isinstance(tool_call, Mapping)
+            else None
+        )
         tool_input = (
             event.get("tool_input")
             or event.get("toolInput")
+            or tool_call_input
             or event.get("args")
             or event.get("input")
             or event.get("command")
@@ -181,6 +201,8 @@ def record(
         event.get("session_id")
         or event.get("sessionID")
         or event.get("sessionId")
+        or event.get("conversationId")
+        or event.get("conversation_id")
     )
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),

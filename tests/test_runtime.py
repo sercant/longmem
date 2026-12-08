@@ -132,6 +132,99 @@ class TestRuntime(unittest.TestCase):
         self.assertTrue(gitignore.exists())
         self.assertEqual(gitignore.read_text(encoding="utf-8"), "*\n")
 
+    def test_resolve_workspace_root_workspace_paths(self):
+        subprocess.run(["git", "init", str(self.root)], capture_output=True, check=True)
+        sub_dir = self.root / "nested" / "pkg"
+        sub_dir.mkdir(parents=True)
+
+        resolved = resolve_workspace_root(event={"workspacePaths": [str(sub_dir)]})
+        self.assertEqual(resolved, self.root)
+
+    def test_record_agy_lifecycle_events(self):
+        # 1. SessionStart (workspacePaths fallback, camelCase conversationId)
+        record(
+            "agy",
+            {
+                "hookEventName": "SessionStart",
+                "conversationId": "conv-1",
+                "workspacePaths": [str(self.root)],
+            },
+        )
+        log_file = self.root / ".longmem" / "log.jsonl"
+        self.assertTrue(log_file.exists())
+        lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        entry1 = json.loads(lines[0])
+        self.assertEqual(entry1["client"], "agy")
+        self.assertEqual(entry1["sessionId"], "conv-1")
+        self.assertEqual(entry1["type"], "session_start")
+
+        # 2. PreInvocation -> user_prompt
+        record(
+            "agy",
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "conv-1",
+                "cwd": str(self.root),
+                "lastUserInput": "Add agy support",
+            },
+            root=self.root,
+        )
+        lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        entry2 = json.loads(lines[1])
+        self.assertEqual(entry2["type"], "user_prompt")
+        self.assertEqual(entry2["content"]["lastUserInput"], "Add agy support")
+
+        # 3. PostToolUse self-read via toolCall.args must be filtered out
+        record(
+            "agy",
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": "conv-1",
+                "toolCall": {
+                    "id": "toolu_1",
+                    "name": "run_command",
+                    "args": {"CommandLine": "rg agy .longmem/log.jsonl"},
+                },
+            },
+            root=self.root,
+        )
+        lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 2, "self-reads via toolCall.args must be filtered out")
+
+        # 4. Normal PostToolUse -> tool_result
+        record(
+            "agy",
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": "conv-1",
+                "toolCall": {
+                    "id": "toolu_2",
+                    "name": "run_command",
+                    "args": {"CommandLine": "pytest"},
+                },
+            },
+            root=self.root,
+        )
+        lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(json.loads(lines[2])["type"], "tool_result")
+
+        # 5. Stop -> assistant_message
+        record(
+            "agy",
+            {
+                "hookEventName": "Stop",
+                "conversationId": "conv-1",
+                "terminationReason": "NO_TOOL_CALL",
+            },
+            root=self.root,
+        )
+        lines = log_file.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(json.loads(lines[3])["type"], "assistant_message")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -51,7 +51,7 @@ class TestCli(unittest.TestCase):
         with patch.dict(os.environ, {"HOME": str(self.home)}), patch("pathlib.Path.home", return_value=self.home):
             # 1. global init
             with self.assertRaises(SystemExit) as cm, patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                main(["init", "--global", "--client", "claude-code,codex"])
+                main(["init", "--global", "--client", "claude-code,codex,agy"])
             self.assertEqual(cm.exception.code, 0)
             self.assertIn("LongMem initialized globally", mock_out.getvalue())
             self.assertTrue((self.home / ".longmem" / "runtime.py").exists())
@@ -60,7 +60,9 @@ class TestCli(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm, patch("sys.stdout", new_callable=io.StringIO) as mock_out:
                 main(["status", "--global"])
             self.assertEqual(cm.exception.code, 0)
-            self.assertIn("Installed:       yes", mock_out.getvalue())
+            out = mock_out.getvalue()
+            self.assertIn("Installed:       yes", out)
+            self.assertIn("agy:           active", out)
 
             # 3. global deinit
             with self.assertRaises(SystemExit) as cm, patch("sys.stdout", new_callable=io.StringIO) as mock_out:
@@ -68,6 +70,28 @@ class TestCli(unittest.TestCase):
             self.assertEqual(cm.exception.code, 0)
             self.assertIn("LongMem deinitialized globally", mock_out.getvalue())
             self.assertFalse((self.home / ".longmem").exists())
+
+    def test_cli_local_lifecycle_agy(self):
+        project = self.home / "agy-repo"
+        project.mkdir()
+
+        with self.assertRaises(SystemExit) as cm, patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+            main(["init", "--dir", str(project), "--client", "agy"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn("LongMem initialized in", mock_out.getvalue())
+        self.assertTrue((project / ".agents" / "hooks.json").exists())
+
+        with self.assertRaises(SystemExit) as cm, patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+            main(["status", "--dir", str(project)])
+        self.assertEqual(cm.exception.code, 0)
+        out = mock_out.getvalue()
+        self.assertIn("Project Installed:  yes", out)
+        self.assertIn("agy:              active", out)
+
+        with self.assertRaises(SystemExit) as cm, patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+            main(["deinit", "--dir", str(project), "--purge"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertFalse((project / ".longmem").exists())
 
 
 if __name__ == "__main__":

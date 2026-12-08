@@ -6,7 +6,7 @@ Long tasks outlive context windows. After compaction or a fresh session, coding 
 
 LongMem records coding-session events in a local, append-only JSONL log (`.longmem/log.jsonl`) and equips the agent with a skill for searching only the history it needs.
 
-Works natively with **Claude Code** and **Codex**. Pure Python 3 (standard library only) with zero external dependencies.
+Works natively with **Claude Code**, **Codex**, and **Antigravity CLI (`agy`)**. Pure Python 3 (standard library only) with zero external dependencies.
 
 ---
 
@@ -14,10 +14,10 @@ Works natively with **Claude Code** and **Codex**. Pure Python 3 (standard libra
 
 - **Zero Dependencies**: Pure Python 3 standard library. No npm, no node, no heavy frameworks.
 - **Global & Local Workflows**:
-  - **Global Mode** (`longmem init --global`): Installs once into `~/.claude/` and `~/.codex/`. Every git repository or workspace automatically initializes its own isolated memory on session start.
+  - **Global Mode** (`longmem init --global`): Installs once into `~/.claude/`, `~/.codex/`, and `~/.gemini/`. Every git repository or workspace automatically initializes its own isolated memory on session start.
   - **Local Mode** (`longmem init`): Explicitly initializes a single project repository.
 - **Automatic Gitignore**: On `SessionStart`, LongMem initializes `.longmem/` at the root of the git repository and creates `.longmem/.gitignore` with `*` so all memory logs remain untracked by Git automatically.
-- **Safe Coexistence**: Preserves existing hook configurations (such as `proshort`, `rtk`, or custom user hooks) and existing instructions in `CLAUDE.md` and `AGENTS.md`.
+- **Safe Coexistence**: Preserves existing hook configurations (such as `proshort`, `rtk`, `herdr`, or custom user hooks) and existing instructions in `CLAUDE.md`, `AGENTS.md`, and `GEMINI.md`.
 - **Anti-Recursion / Self-Read Filtering**: Reads of `.longmem/log.jsonl` are automatically excluded from recording, preventing memory queries from duplicating into the log.
 
 ---
@@ -63,9 +63,9 @@ longmem status --global
 
 This:
 1. Copies the standalone runtime to `~/.longmem/runtime.py`.
-2. Registers lifecycle hooks in `~/.claude/settings.json` and `~/.codex/hooks.json`.
-3. Injects retrieval instructions into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (and `~/.agents/AGENTS.md`).
-4. Installs the `longmem` skill into `~/.claude/skills/longmem/` and `~/.agents/skills/longmem/`.
+2. Registers lifecycle hooks in `~/.claude/settings.json`, `~/.codex/hooks.json`, and `~/.gemini/config/hooks.json`.
+3. Injects retrieval instructions into `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` (and `~/.agents/AGENTS.md`), and `~/.gemini/GEMINI.md`.
+4. Installs the `longmem` skill into `~/.claude/skills/longmem/`, `~/.agents/skills/longmem/`, `~/.codex/skills/longmem/`, and `~/.gemini/config/skills/longmem/`.
 
 ### 3. Initialize Per-Project (Optional)
 
@@ -82,7 +82,7 @@ longmem init
 
 ```mermaid
 flowchart LR
-    Agent["Coding Agent (Claude Code / Codex)"] -->|"Lifecycle hooks (SessionStart, Prompt, Tool, Stop)"| Runtime["~/.longmem/runtime.py"]
+    Agent["Coding Agent (Claude Code / Codex / agy)"] -->|"Lifecycle hooks (SessionStart, Prompt, Tool, Stop)"| Runtime["~/.longmem/runtime.py"]
     Runtime -->|"Find git root & ensure .gitignore (*)"| Log[".longmem/log.jsonl"]
     Log -->|"Agent retrieves via rg / jq / grep"| Agent
 ```
@@ -145,7 +145,7 @@ jq -c 'select(.type == "tool_result")' .longmem/log.jsonl | tail -n 20
 longmem init --global
 
 # Specify clients explicitly
-longmem init --global --client claude-code,codex
+longmem init --global --client claude-code,codex,agy
 
 # Local project install
 longmem init --dir /path/to/project

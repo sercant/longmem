@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shlex
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,8 @@ from longmem.blocks import (
     upsert_managed_block,
 )
 from longmem.constants import (
+    AGY_GROUPED_HOOK_EVENTS,
+    AGY_HOOK_EVENTS,
     CLAUDE_HOOK_EVENTS,
     CODEX_HOOK_EVENTS,
     INSTRUCTIONS_BLOCK,
@@ -38,6 +41,14 @@ def detect_clients(base_dir: Path | None = None) -> list[str]:
     # Check codex
     if shutil.which("codex") or (base / ".codex").is_dir():
         detected.append("codex")
+
+    # Check agy
+    if (
+        shutil.which("agy")
+        or (base / ".gemini" / "config").is_dir()
+        or (base / ".gemini" / "antigravity-cli").is_dir()
+    ):
+        detected.append("agy")
 
     return detected if detected else list(SUPPORTED_CLIENTS)
 
@@ -247,6 +258,78 @@ def uninstall_codex_hooks(base_dir: Path) -> None:
     _uninstall_client_hooks(config_path, CODEX_HOOK_EVENTS, "codex")
 
 
+# --- Antigravity CLI (agy) adapter ---
+
+def agy_hooks_path(base_dir: Path, *, is_global: bool = False) -> Path:
+    """Return the hooks.json path for Antigravity CLI."""
+    if is_global:
+        return base_dir / ".gemini" / "config" / "hooks.json"
+    return base_dir / ".agents" / "hooks.json"
+
+
+def _has_agy_event_handler(entry: Mapping[str, Any], event: str) -> bool:
+    """Check whether an agy hook entry contains a LongMem handler for event."""
+    handlers = entry.get(event)
+    if not isinstance(handlers, list):
+        return False
+    if event in AGY_GROUPED_HOOK_EVENTS:
+        return any(is_longmem_hook_group(g, "agy") for g in handlers)
+    return any(is_longmem_handler(h, "agy") for h in handlers)
+
+
+def is_longmem_agy_entry(entry: Any) -> bool:
+    """Check whether a named agy hook entry belongs to LongMem."""
+    if not isinstance(entry, dict):
+        return False
+    return any(_has_agy_event_handler(entry, ev) for ev in AGY_HOOK_EVENTS)
+
+
+def is_agy_hooks_installed(config_path: Path) -> bool:
+    """Check whether all LongMem agy hooks are installed in hooks.json."""
+    if not config_path.exists():
+        return False
+    config = read_json_file(config_path)
+    entry = config.get("longmem")
+    if not isinstance(entry, dict):
+        return False
+    return all(_has_agy_event_handler(entry, ev) for ev in AGY_HOOK_EVENTS)
+
+
+def install_agy_hooks(base_dir: Path, runtime_path: str, *, is_global: bool = False) -> None:
+    """Install Antigravity CLI lifecycle hooks."""
+    config_path = agy_hooks_path(base_dir, is_global=is_global)
+    config = read_json_file(config_path)
+    handler = {
+        "type": "command",
+        "command": f"python3 {shlex.quote(runtime_path)} --hook agy",
+        "timeout": 3,
+    }
+    entry: dict[str, Any] = {}
+    for event in AGY_HOOK_EVENTS:
+        if event in AGY_GROUPED_HOOK_EVENTS:
+            entry[event] = [{"matcher": "*", "hooks": [dict(handler)]}]
+        else:
+            entry[event] = [dict(handler)]
+
+    config["longmem"] = entry
+    write_json_file(config_path, config)
+
+
+def uninstall_agy_hooks(base_dir: Path, *, is_global: bool = False) -> None:
+    """Uninstall Antigravity CLI hooks without disturbing other named hooks."""
+    config_path = agy_hooks_path(base_dir, is_global=is_global)
+    if not config_path.exists():
+        return
+    config = read_json_file(config_path)
+    if not is_longmem_agy_entry(config.get("longmem")):
+        return
+    config.pop("longmem", None)
+    if not config:
+        remove_path(config_path)
+    else:
+        write_json_file(config_path, config)
+
+
 # --- Global Init / Status / Uninstall ---
 
 def init_global(
@@ -274,6 +357,9 @@ def init_global(
     codex_skill_dir = user_home / ".codex" / "skills" / "longmem"
     _copy_skill_templates(codex_skill_dir)
 
+    agy_skill_dir = user_home / ".gemini" / "config" / "skills" / "longmem"
+    _copy_skill_templates(agy_skill_dir)
+
     # 3. Client hooks & instructions
     installed_clients: list[str] = []
 
@@ -296,6 +382,14 @@ def init_global(
         remove_managed_file_block(user_home / ".codex" / "AGENTS.md")
         remove_managed_file_block(user_home / ".agents" / "AGENTS.md")
 
+    if "agy" in target_clients:
+        install_agy_hooks(user_home, str(runtime_dest), is_global=True)
+        update_managed_file(user_home / ".gemini" / "GEMINI.md", INSTRUCTIONS_BLOCK)
+        installed_clients.append("agy")
+    else:
+        uninstall_agy_hooks(user_home, is_global=True)
+        remove_managed_file_block(user_home / ".gemini" / "GEMINI.md")
+
     # 4. Manifest
     manifest = {
         "version": PACKAGE_VERSION,
@@ -306,6 +400,7 @@ def init_global(
             str(agents_skill_dir / "SKILL.md"),
             str(claude_skill_dir / "SKILL.md"),
             str(codex_skill_dir / "SKILL.md"),
+            str(agy_skill_dir / "SKILL.md"),
         ],
     }
     write_json_file(user_home / ".longmem" / "install.json", manifest)
@@ -323,10 +418,14 @@ def uninstall_global(home: Path | None = None, purge: bool = False) -> None:
     remove_managed_file_block(user_home / ".codex" / "AGENTS.md")
     remove_managed_file_block(user_home / ".agents" / "AGENTS.md")
 
+    uninstall_agy_hooks(user_home, is_global=True)
+    remove_managed_file_block(user_home / ".gemini" / "GEMINI.md")
+
     for skill_dir in (
         user_home / ".agents" / "skills" / "longmem",
         user_home / ".claude" / "skills" / "longmem",
         user_home / ".codex" / "skills" / "longmem",
+        user_home / ".gemini" / "config" / "skills" / "longmem",
     ):
         if skill_dir.exists():
             shutil.rmtree(skill_dir, ignore_errors=True)
@@ -351,6 +450,7 @@ def check_global_status(home: Path | None = None) -> dict[str, Any]:
     runtime_exists = runtime_path.exists()
     agents_skill_exists = (user_home / ".agents" / "skills" / "longmem" / "SKILL.md").exists()
     claude_skill_exists = (user_home / ".claude" / "skills" / "longmem" / "SKILL.md").exists()
+    agy_skill_exists = (user_home / ".gemini" / "config" / "skills" / "longmem" / "SKILL.md").exists()
 
     claude_settings = read_json_file(user_home / ".claude" / "settings.json")
     claude_hooks = claude_settings.get("hooks", {})
@@ -368,7 +468,9 @@ def check_global_status(home: Path | None = None) -> dict[str, Any]:
         for ev in CODEX_HOOK_EVENTS
     )
 
-    installed = runtime_exists and (claude_installed or codex_installed)
+    agy_installed = is_agy_hooks_installed(agy_hooks_path(user_home, is_global=True))
+
+    installed = runtime_exists and (claude_installed or codex_installed or agy_installed)
 
     return {
         "installed": installed,
@@ -378,6 +480,7 @@ def check_global_status(home: Path | None = None) -> dict[str, Any]:
         "skills": {
             "agents": agents_skill_exists,
             "claude": claude_skill_exists,
+            "agy": agy_skill_exists,
         },
         "claude_code": {
             "installed": claude_installed,
@@ -386,6 +489,10 @@ def check_global_status(home: Path | None = None) -> dict[str, Any]:
         "codex": {
             "installed": codex_installed,
             "has_agents_md": has_managed_block(read_text(user_home / ".codex" / "AGENTS.md")),
+        },
+        "agy": {
+            "installed": agy_installed,
+            "has_gemini_md": has_managed_block(read_text(user_home / ".gemini" / "GEMINI.md")),
         },
     }
 
@@ -436,6 +543,11 @@ def init_project(
         update_managed_file(project_root / "AGENTS.md", INSTRUCTIONS_BLOCK)
         installed_clients.append("codex")
 
+    if "agy" in target_clients:
+        install_agy_hooks(project_root, "../.longmem/runtime.py", is_global=False)
+        update_managed_file(project_root / "GEMINI.md", INSTRUCTIONS_BLOCK)
+        installed_clients.append("agy")
+
     # 5. Manifest
     manifest = {
         "version": PACKAGE_VERSION,
@@ -458,6 +570,9 @@ def uninstall_project(root: Path, purge: bool = False) -> None:
 
     uninstall_codex_hooks(project_root)
     remove_managed_file_block(project_root / "AGENTS.md")
+
+    uninstall_agy_hooks(project_root, is_global=False)
+    remove_managed_file_block(project_root / "GEMINI.md")
 
     skill_dir = project_root / ".agents" / "skills" / "longmem"
     if skill_dir.exists():
@@ -506,9 +621,11 @@ def check_project_status(root: Path) -> dict[str, Any]:
         for ev in CODEX_HOOK_EVENTS
     )
 
+    agy_installed = is_agy_hooks_installed(agy_hooks_path(project_root, is_global=False))
+
     global_status = check_global_status()
 
-    installed = has_manifest and runtime_exists and (claude_installed or codex_installed)
+    installed = has_manifest and runtime_exists and (claude_installed or codex_installed or agy_installed)
 
     return {
         "project": str(project_root),
@@ -526,5 +643,9 @@ def check_project_status(root: Path) -> dict[str, Any]:
         "codex": {
             "installed": codex_installed,
             "has_agents_md": has_managed_block(read_text(project_root / "AGENTS.md")),
+        },
+        "agy": {
+            "installed": agy_installed,
+            "has_gemini_md": has_managed_block(read_text(project_root / "GEMINI.md")),
         },
     }
